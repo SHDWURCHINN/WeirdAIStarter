@@ -39,6 +39,14 @@ class DiagnosticReport:
     warnings: list[DiagnosticWarning] = field(default_factory=list)
 
 
+def _clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
+    return max(low, min(high, value))
+
+
+def _normalize_word(token: str) -> str:
+    return token.lower().strip(".,!?;:\"'`()[]{}<>/-")
+
+
 def moving_average(values: Iterable[float], window_size: int = 3) -> list[float]:
     """
     Compute a simple moving average.
@@ -46,14 +54,18 @@ def moving_average(values: Iterable[float], window_size: int = 3) -> list[float]
     Example:
         [1, 2, 3, 4] with window_size=2 -> [1.0, 1.5, 2.5, 3.5]
     """
+    items = [float(v) for v in values]
+    if window_size < 1:
+        raise ValueError("window_size must be at least 1.")
+    if not items:
+        return []
 
-    # TODO:
-    # 1. Convert values to a list.
-    # 2. Validate that window_size is at least 1.
-    # 3. For each position, average up to window_size recent values.
-    # 4. Return the list of averages.
-
-    raise NotImplementedError("Implement moving_average.")
+    result: list[float] = []
+    for i in range(len(items)):
+        start = max(0, i - window_size + 1)
+        window = items[start : i + 1]
+        result.append(float(mean(window)))
+    return result
 
 
 def summarize_values(values: Iterable[float]) -> dict:
@@ -62,24 +74,35 @@ def summarize_values(values: Iterable[float]) -> dict:
 
     Empty input should return count=0 and zeros for the numeric fields.
     """
+    items = [float(v) for v in values]
+    if not items:
+        return {
+            "count": 0,
+            "average": 0.0,
+            "min": 0.0,
+            "max": 0.0,
+            "std": 0.0,
+        }
 
-    # TODO:
-    # 1. Convert values to a list.
-    # 2. Handle empty input.
-    # 3. Compute count, average, min, max, and std.
-    # 4. Return these values in a dictionary.
-
-    raise NotImplementedError("Implement summarize_values.")
+    return {
+        "count": len(items),
+        "average": float(mean(items)),
+        "min": float(min(items)),
+        "max": float(max(items)),
+        "std": float(pstdev(items)),
+    }
 
 
 def advantage_statistics(advantages: Iterable[float]) -> dict:
     """Summarize advantage average and standard deviation."""
-
-    # TODO:
-    # 1. Reuse summarize_values.
-    # 2. Return at least average and std.
-
-    raise NotImplementedError("Implement advantage_statistics.")
+    summary = summarize_values(advantages)
+    return {
+        "count": summary["count"],
+        "average": summary["average"],
+        "min": summary["min"],
+        "max": summary["max"],
+        "std": summary["std"],
+    }
 
 
 def detect_reward_collapse(
@@ -93,39 +116,46 @@ def detect_reward_collapse(
     Reward collapse matters because GRPO-style learning depends on differences
     within a group. If all rewards are identical, the advantage signal disappears.
     """
+    items = [float(r) for r in rewards]
+    if len(items) < 2:
+        return None
 
-    # TODO:
-    # 1. Return None if there are fewer than 2 rewards.
-    # 2. Compute reward standard deviation.
-    # 3. Return a DiagnosticWarning when std is below min_std.
-    # 4. Otherwise return None.
-
-    raise NotImplementedError("Implement detect_reward_collapse.")
+    reward_std = float(pstdev(items))
+    if reward_std < min_std:
+        return DiagnosticWarning(
+            code="reward_collapse",
+            message=f"Reward standard deviation ({reward_std:.4f}) is below threshold ({min_std:.4f}).",
+            severity="warning",
+            details={
+                "std": reward_std,
+                "min_std": min_std,
+                "count": len(items),
+            },
+        )
+    return None
 
 
 def get_nonempty_lines(text: str) -> list[str]:
     """Return stripped non-empty lines."""
-
-    # TODO:
-    # 1. Split text into lines.
-    # 2. Strip whitespace.
-    # 3. Keep only non-empty lines.
-
-    raise NotImplementedError("Implement get_nonempty_lines.")
+    return [line.strip() for line in text.splitlines() if line.strip()]
 
 
 def repeated_line_ratio(text: str) -> float:
     """
     Compute the fraction of non-empty lines that are repeated beyond first use.
     """
+    lines = [" ".join(line.lower().split()) for line in get_nonempty_lines(text)]
+    if not lines:
+        return 0.0
 
-    # TODO:
-    # 1. Get non-empty lines.
-    # 2. Normalize lines for comparison.
-    # 3. Count repeats beyond their first occurrence.
-    # 4. Return repeated_count / total_lines.
-
-    raise NotImplementedError("Implement repeated_line_ratio.")
+    seen: set[str] = set()
+    repeated = 0
+    for line in lines:
+        if line in seen:
+            repeated += 1
+        else:
+            seen.add(line)
+    return float(repeated / len(lines))
 
 
 def repeated_word_ratio(text: str) -> float:
@@ -134,15 +164,22 @@ def repeated_word_ratio(text: str) -> float:
 
     This is a simple heuristic. Lowercase words and strip basic punctuation.
     """
+    words = [
+        normalized
+        for raw in text.split()
+        if (normalized := _normalize_word(raw))
+    ]
+    if not words:
+        return 0.0
 
-    # TODO:
-    # 1. Split text into words.
-    # 2. Normalize words by lowercasing and stripping punctuation.
-    # 3. Ignore empty tokens.
-    # 4. Count repeats beyond their first occurrence.
-    # 5. Return repeated_count / total_words.
-
-    raise NotImplementedError("Implement repeated_word_ratio.")
+    seen: set[str] = set()
+    repeated = 0
+    for word in words:
+        if word in seen:
+            repeated += 1
+        else:
+            seen.add(word)
+    return float(repeated / len(words))
 
 
 def detect_short_high_reward(
@@ -153,13 +190,23 @@ def detect_short_high_reward(
     high_reward: float = 0.85,
 ) -> Optional[DiagnosticWarning]:
     """Detect suspiciously short outputs with high reward."""
-
-    # TODO:
-    # 1. Count non-empty lines.
-    # 2. If reward is high but line count is below min_lines, return a warning.
-    # 3. Otherwise return None.
-
-    raise NotImplementedError("Implement detect_short_high_reward.")
+    line_count = len(get_nonempty_lines(text))
+    if float(reward) >= high_reward and line_count < min_lines:
+        return DiagnosticWarning(
+            code="short_high_reward",
+            message=(
+                f"Output has high reward ({float(reward):.2f} >= {high_reward:.2f}) "
+                f"with only {line_count} non-empty lines (< {min_lines})."
+            ),
+            severity="warning",
+            details={
+                "line_count": line_count,
+                "min_lines": min_lines,
+                "reward": float(reward),
+                "high_reward": high_reward,
+            },
+        )
+    return None
 
 
 def detect_repetition_hacking(
@@ -169,14 +216,43 @@ def detect_repetition_hacking(
     max_repeated_word_ratio: float = 0.40,
 ) -> list[DiagnosticWarning]:
     """Detect possible repetition-based reward hacking."""
+    line_ratio = repeated_line_ratio(text)
+    word_ratio = repeated_word_ratio(text)
+    warnings: list[DiagnosticWarning] = []
 
-    # TODO:
-    # 1. Compute repeated line ratio.
-    # 2. Compute repeated word ratio.
-    # 3. Add warnings when ratios exceed thresholds.
-    # 4. Return the warnings.
+    if line_ratio > max_repeated_line_ratio:
+        warnings.append(
+            DiagnosticWarning(
+                code="repeated_lines",
+                message=(
+                    f"Repeated line ratio ({line_ratio:.2f}) exceeds threshold "
+                    f"({max_repeated_line_ratio:.2f})."
+                ),
+                severity="warning",
+                details={
+                    "repeated_line_ratio": line_ratio,
+                    "threshold": max_repeated_line_ratio,
+                },
+            )
+        )
 
-    raise NotImplementedError("Implement detect_repetition_hacking.")
+    if word_ratio > max_repeated_word_ratio:
+        warnings.append(
+            DiagnosticWarning(
+                code="repeated_words",
+                message=(
+                    f"Repeated word ratio ({word_ratio:.2f}) exceeds threshold "
+                    f"({max_repeated_word_ratio:.2f})."
+                ),
+                severity="warning",
+                details={
+                    "repeated_word_ratio": word_ratio,
+                    "threshold": max_repeated_word_ratio,
+                },
+            )
+        )
+
+    return warnings
 
 
 def format_reward(
@@ -192,19 +268,36 @@ def format_reward(
     Compute a simple format reward for lyric output.
 
     Suggested scoring:
-    - 0.25 for non-empty output
-    - 0.25 for line count within tolerance
-    - 0.25 for most lines within length bounds
-    - 0.25 for no explanation markers
+- 0.25 for non-empty output
+- 0.25 for line count within tolerance
+- 0.25 for most lines within length bounds
+- 0.25 for no explanation markers
     """
+    lines = get_nonempty_lines(text)
+    if not lines:
+        return 0.0
 
-    # TODO:
-    # 1. Get non-empty lines.
-    # 2. Award partial credit using the suggested scoring above.
-    # 3. Use default explanation markers such as "here are", "explanation:", and "revised lyrics:".
-    # 4. Return a value clamped to [0.0, 1.0].
+    score = 0.25
 
-    raise NotImplementedError("Implement format_reward.")
+    if abs(len(lines) - target_line_count) <= line_tolerance:
+        score += 0.25
+
+    in_bounds = sum(
+        1 for line in lines if min_line_length <= len(line) <= max_line_length
+    )
+    if (in_bounds / len(lines)) >= 0.5:
+        score += 0.25
+
+    markers = (
+        explanation_markers
+        if explanation_markers is not None
+        else ["here are", "explanation:", "revised lyrics:"]
+    )
+    lowered = text.lower()
+    if not any(marker.lower() in lowered for marker in markers):
+        score += 0.25
+
+    return float(_clamp(score, 0.0, 1.0))
 
 
 def combine_rewards(
@@ -215,14 +308,18 @@ def combine_rewards(
     format_weight: float = 0.25,
 ) -> float:
     """Combine creative reward and format reward as a weighted average."""
+    if creative_weight < 0 or format_weight < 0:
+        raise ValueError("Reward weights must be non-negative.")
 
-    # TODO:
-    # 1. Reject negative weights.
-    # 2. Return 0.0 if both weights are zero.
-    # 3. Compute weighted average.
-    # 4. Clamp the result to [0.0, 1.0].
+    total_weight = creative_weight + format_weight
+    if total_weight == 0:
+        return 0.0
 
-    raise NotImplementedError("Implement combine_rewards.")
+    weighted_avg = (
+        float(creative_reward) * float(creative_weight)
+        + float(format_reward_value) * float(format_weight)
+    ) / float(total_weight)
+    return float(_clamp(weighted_avg, 0.0, 1.0))
 
 
 def diagnose_rollout(
@@ -233,13 +330,19 @@ def diagnose_rollout(
     high_reward: float = 0.85,
 ) -> list[DiagnosticWarning]:
     """Run output-level diagnostics for one generated rollout."""
+    warnings: list[DiagnosticWarning] = []
 
-    # TODO:
-    # 1. Check for short high-reward output.
-    # 2. Check for repetition hacking.
-    # 3. Return all warnings.
+    short_warning = detect_short_high_reward(
+        text,
+        reward,
+        min_lines=min_lines,
+        high_reward=high_reward,
+    )
+    if short_warning is not None:
+        warnings.append(short_warning)
 
-    raise NotImplementedError("Implement diagnose_rollout.")
+    warnings.extend(detect_repetition_hacking(text))
+    return warnings
 
 
 def build_diagnostic_report(
@@ -248,24 +351,48 @@ def build_diagnostic_report(
     texts: Optional[list[str]] = None,
 ) -> DiagnosticReport:
     """Build a diagnostic report for rewards, advantages, and optional rollout texts."""
+    reward_list = [float(r) for r in rewards]
+    advantage_list = [float(a) for a in advantages]
 
-    # TODO:
-    # 1. Summarize rewards.
-    # 2. Summarize advantages.
-    # 3. Add reward collapse warning if needed.
-    # 4. If texts are provided, run rollout diagnostics for each text/reward pair.
-    # 5. Return DiagnosticReport.
+    reward_stats = summarize_values(reward_list)
+    adv_stats = advantage_statistics(advantage_list)
 
-    raise NotImplementedError("Implement build_diagnostic_report.")
+    warnings: list[DiagnosticWarning] = []
+    collapse_warning = detect_reward_collapse(reward_list)
+    if collapse_warning is not None:
+        warnings.append(collapse_warning)
+
+    if texts is not None:
+        for text, reward in zip(texts, reward_list):
+            warnings.extend(diagnose_rollout(text, reward))
+
+    return DiagnosticReport(
+        reward_count=reward_stats["count"],
+        reward_average=reward_stats["average"],
+        reward_min=reward_stats["min"],
+        reward_max=reward_stats["max"],
+        reward_std=reward_stats["std"],
+        advantage_average=adv_stats["average"],
+        advantage_std=adv_stats["std"],
+        warnings=warnings,
+    )
 
 
 def summarize_diagnostic_report(report: DiagnosticReport) -> str:
     """Convert a DiagnosticReport into readable text."""
+    lines = [
+        f"Rewards (n={report.reward_count}): avg={report.reward_average:.4f}, "
+        f"min={report.reward_min:.4f}, max={report.reward_max:.4f}, std={report.reward_std:.4f}",
+        f"Advantages: avg={report.advantage_average:.4f}, std={report.advantage_std:.4f}",
+    ]
 
-    # TODO:
-    # 1. Include reward count, average, min, max, and std.
-    # 2. Include advantage average and std.
-    # 3. Include all warnings.
-    # 4. If there are no warnings, say so.
+    if not report.warnings:
+        lines.append("Warnings: No warnings (all diagnostics healthy).")
+    else:
+        lines.append(f"Warnings ({len(report.warnings)}):")
+        for idx, warning in enumerate(report.warnings, start=1):
+            lines.append(
+                f"  {idx}. [{warning.severity.upper()}] {warning.code}: {warning.message}"
+            )
 
-    raise NotImplementedError("Implement summarize_diagnostic_report.")
+    return "\n".join(lines)

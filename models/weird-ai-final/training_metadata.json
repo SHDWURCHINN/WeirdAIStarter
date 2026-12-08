@@ -1,0 +1,6 @@
+{
+  "stage": "pretrain + mini-grpo",
+  "grpo_prompt": "Write a funny parody verse about coding:\n",
+  "grpo_loss": 0.0008650422096252441,
+  "grpo_reward_average": 0.24713330148112758
+}
